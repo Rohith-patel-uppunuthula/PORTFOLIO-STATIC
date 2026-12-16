@@ -1,384 +1,232 @@
-/* ==========================================================================
-   Postcards from a founder · motion
-   GSAP 3 (ScrollTrigger, SplitText, MotionPath) + Lenis.
-   Every animation follows the postcard metaphor: mail is sorted and
-   cancelled, the card is posted, turned over, stamped, flown and sent.
-   Without GSAP, or with reduced motion, the page is complete and static.
-   ========================================================================== */
-(() => {
-    'use strict';
+(function () {
+  'use strict';
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
 
-    const $ = (s, c = document) => c.querySelector(s);
-    const $$ = (s, c = document) => [...c.querySelectorAll(s)];
-    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const finePointer = matchMedia('(hover: hover) and (pointer: fine)').matches;
-    const hasGSAP = typeof window.gsap !== 'undefined' && typeof window.ScrollTrigger !== 'undefined';
+  /* ---------- boot sequence (once per tab) ---------- */
+  var boot = $('#boot');
+  function endBoot() { boot.classList.add('done'); document.body.style.overflow = ''; }
+  if (reduce || sessionStorage.getItem('booted')) {
+    boot.style.display = 'none';
+  } else {
+    document.body.style.overflow = 'hidden';
+    var lines = [
+      '> booting rohith.os v2026',
+      '> mounting burntstack ........ ok',
+      '> loading client builds ...... 4 found',
+      '> warming up ml models ....... ok',
+      '> status: taking projects'
+    ];
+    var out = $('#bootlog'), i = 0, timer;
+    (function next() {
+      if (i >= lines.length) { timer = setTimeout(done, 350); return; }
+      out.textContent += lines[i++] + '\n';
+      timer = setTimeout(next, 260);
+    })();
+    function done() { clearTimeout(timer); sessionStorage.setItem('booted', '1'); endBoot(); }
+    $('#bootskip').addEventListener('click', done);
+  }
 
-    const yearEl = $('[data-year]');
-    if (yearEl) yearEl.textContent = new Date().getFullYear();
+  /* ---------- scroll progress + reveal ---------- */
+  var bar = $('#progress');
+  function onScroll() {
+    var h = document.documentElement;
+    bar.style.transform = 'scaleX(' + (h.scrollTop / (h.scrollHeight - h.clientHeight || 1)) + ')';
+  }
+  window.addEventListener('scroll', onScroll, { passive: true }); onScroll();
 
-    /* ---------- Mobile menu ---------- */
-    const toggle = $('.nav-toggle');
-    const menu = $('.menu');
-    const setMenu = (open) => {
-        document.body.classList.toggle('menu-open', open);
-        toggle.setAttribute('aria-expanded', String(open));
-        toggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
-        menu.setAttribute('aria-hidden', String(!open));
-        if (window.__lenis) open ? window.__lenis.stop() : window.__lenis.start();
-        if (open && hasGSAP && !reduceMotion) {
-            gsap.fromTo($$('.menu-links a, .menu-call', menu), { y: 40, autoAlpha: 0 },
-                { y: 0, autoAlpha: 1, duration: .6, stagger: .06, delay: .15, ease: 'power3.out' });
+  var io = new IntersectionObserver(function (es) {
+    es.forEach(function (e) { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } });
+  }, { threshold: .15 });
+  $$('.reveal').forEach(function (el) { io.observe(el); });
+
+  /* ---------- counters ---------- */
+  var cio = new IntersectionObserver(function (es) {
+    es.forEach(function (e) {
+      if (!e.isIntersecting) return;
+      cio.unobserve(e.target);
+      var el = e.target, end = +el.dataset.count, suf = el.dataset.suffix || '', t0 = null;
+      if (reduce) { el.textContent = end.toLocaleString('en-IN') + suf; return; }
+      (function step(t) {
+        if (!t0) t0 = t;
+        var p = Math.min((t - t0) / 1400, 1), v = Math.round(end * (1 - Math.pow(1 - p, 3)));
+        el.textContent = v.toLocaleString('en-IN') + (p === 1 ? suf : '');
+        if (p < 1) requestAnimationFrame(step);
+      })(performance.now());
+    });
+  }, { threshold: .6 });
+  $$('[data-count]').forEach(function (el) { cio.observe(el); });
+
+  /* ---------- name scramble ---------- */
+  var h1 = $('#name');
+  if (!reduce) {
+    var final = ['Rohith', 'Uppunuthula'], glyph = 'ABCDEFGHJKLMNPQRSTUVWXYZ01234567#/<>_';
+    var frame = 0, total = 28;
+    var iv = setInterval(function () {
+      frame++;
+      h1.innerHTML = final.map(function (w) {
+        return w.split('').map(function (c, k) {
+          return frame > total * (k + 3) / (w.length + 3) ? c : glyph[Math.floor(Math.random() * glyph.length)];
+        }).join('');
+      }).join('<br>');
+      if (frame >= total + 4) { clearInterval(iv); h1.innerHTML = 'Rohith<br>Uppunuthula'; }
+    }, 40);
+  }
+
+  /* ---------- local clock ---------- */
+  var clock = $('#clock');
+  function tick() {
+    clock.textContent = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' }) + ' IST';
+  }
+  tick(); setInterval(tick, 30000);
+
+  /* ---------- halftone portrait ---------- */
+  var cv = $('#portrait'), ctx = cv.getContext('2d');
+  var grid = null, W = 0, H = 0, dpr = 1, cell = 7, mouse = { x: -999, y: -999, on: false }, running = false, scan = 0, visible = true;
+  var img = new Image();
+  img.onload = build;
+  img.onerror = function () { grid = null; };
+  img.src = 'images/portrait.webp';
+
+  function build() {
+    var r = cv.getBoundingClientRect();
+    if (!r.width) return;
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = r.width; H = r.height;
+    cv.width = W * dpr; cv.height = H * dpr;
+    cell = W < 360 ? 5 : 7;
+    var cols = Math.floor(W / cell), rows = Math.floor(H / cell);
+    var o = document.createElement('canvas'); o.width = cols; o.height = rows;
+    var oc = o.getContext('2d', { willReadFrequently: true });
+    oc.fillStyle = '#fff'; oc.fillRect(0, 0, cols, rows);
+    oc.drawImage(img, 0, 0, cols, rows);
+    var d = oc.getImageData(0, 0, cols, rows).data;
+    grid = { cols: cols, rows: rows, v: new Float32Array(cols * rows) };
+    for (var k = 0; k < cols * rows; k++) {
+      var R = d[k * 4], G = d[k * 4 + 1], B = d[k * 4 + 2];
+      var lum = (0.2126 * R + 0.7152 * G + 0.0722 * B) / 255;
+      var white = Math.min(R, G, B) > 232;           /* white studio background */
+      var row = Math.floor(k / cols), fade = Math.min(1, (rows - row) / (rows * 0.14));
+      grid.v[k] = white ? 0 : (0.1 + 0.9 * Math.pow(lum, 0.55)) * fade;
+    }
+    if (!running) { running = true; requestAnimationFrame(draw); }
+  }
+
+  function draw(t) {
+    if (!grid) { running = false; return; }
+    if (visible || reduce) {
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      var cols = grid.cols, rows = grid.rows, R = 90;
+      scan = (t / 14) % (H + 160);
+      for (var y = 0; y < rows; y++) {
+        for (var x = 0; x < cols; x++) {
+          var v = grid.v[y * cols + x];
+          if (v <= 0.02) continue;
+          var px = x * cell + cell / 2, py = y * cell + cell / 2;
+          var dx = px - mouse.x, dy = py - mouse.y, dist = Math.sqrt(dx * dx + dy * dy), push = 0, heat = 0;
+          if (mouse.on && dist < R) { var f = 1 - dist / R; push = f * f * 22; heat = f; px += dx / (dist || 1) * push; py += dy / (dist || 1) * push; }
+          var band = Math.max(0, 1 - Math.abs(py - scan) / 40);
+          var rad = v * cell * 0.5 * (1 + heat * 0.7 + band * 0.5);
+          var g = Math.round(236 - heat * 120 - band * 90), b = Math.round(227 - heat * 190 - band * 160);
+          ctx.fillStyle = 'rgb(' + (heat + band > 0.05 ? 255 : 239) + ',' + g + ',' + b + ')';
+          ctx.beginPath(); ctx.arc(px, py, Math.max(rad, 0.4), 0, 6.2832); ctx.fill();
         }
-    };
-    toggle?.addEventListener('click', () => setMenu(!document.body.classList.contains('menu-open')));
-    $$('.menu a').forEach(a => a.addEventListener('click', () => setMenu(false)));
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') setMenu(false); });
-
-    /* ---------- Postcards: tap to turn over (touch) ---------- */
-    $$('.pc-flip').forEach(btn => btn.addEventListener('click', e => {
-        e.stopPropagation();
-        btn.closest('.pc').classList.toggle('is-flipped');
-    }));
-    $$('.pc:not(.pc-wip)').forEach(card => card.addEventListener('click', e => {
-        if (finePointer || e.target.closest('a')) return;
-        card.classList.toggle('is-flipped');
-    }));
-
-    initForm();
-
-    const loader = $('.loader');
-    if (!hasGSAP || reduceMotion) {
-        loader?.remove();
-        staticNav();
-        return;
+      }
     }
+    if (reduce) { running = false; return; }
+    requestAnimationFrame(draw);
+  }
+  new IntersectionObserver(function (es) { visible = es[0].isIntersecting; }).observe(cv);
+  function setMouse(e) { var r = cv.getBoundingClientRect(); mouse.x = e.clientX - r.left; mouse.y = e.clientY - r.top; mouse.on = true; }
+  cv.addEventListener('pointermove', setMouse);
+  cv.addEventListener('pointerdown', setMouse);
+  cv.addEventListener('pointerleave', function () { mouse.on = false; });
+  var rz; window.addEventListener('resize', function () { clearTimeout(rz); rz = setTimeout(function () { if (img.complete && img.naturalWidth) build(); }, 150); });
 
-    gsap.registerPlugin(ScrollTrigger);
-    const hasSplit = typeof window.SplitText !== 'undefined';
-    const hasPath = typeof window.MotionPathPlugin !== 'undefined';
-    if (hasSplit) gsap.registerPlugin(SplitText);
-    if (hasPath) gsap.registerPlugin(MotionPathPlugin);
-    const fontsReady = document.fonts?.ready
-        ? Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 2500))])
-        : Promise.resolve();
+  /* ---------- draggable windows ---------- */
+  var z = 5;
+  $$('.win').forEach(function (w) {
+    var bar = $('.bar', w), sx, sy, ox, oy, dragging = false;
+    bar.addEventListener('pointerdown', function (e) {
+      if (window.innerWidth <= 980) return;
+      dragging = true; sx = e.clientX; sy = e.clientY; ox = w.offsetLeft; oy = w.offsetTop;
+      w.classList.add('drag'); w.style.zIndex = ++z; bar.setPointerCapture(e.pointerId);
+    });
+    bar.addEventListener('pointermove', function (e) {
+      if (!dragging) return;
+      var p = w.parentElement, nx = ox + e.clientX - sx, ny = oy + e.clientY - sy;
+      nx = Math.max(0, Math.min(nx, p.clientWidth - w.offsetWidth));
+      ny = Math.max(0, Math.min(ny, p.clientHeight - w.offsetHeight));
+      w.style.left = nx + 'px'; w.style.top = ny + 'px';
+    });
+    function up() { dragging = false; w.classList.remove('drag'); }
+    bar.addEventListener('pointerup', up); bar.addEventListener('pointercancel', up);
+    w.addEventListener('pointerdown', function () { w.style.zIndex = ++z; });
+  });
 
-    /* ---------- Smooth scroll ---------- */
-    let lenis = null;
-    if (typeof window.Lenis !== 'undefined') {
-        lenis = new Lenis({ duration: 1.1, smoothWheel: true });
-        window.__lenis = lenis;
-        lenis.on('scroll', ScrollTrigger.update);
-        gsap.ticker.add(t => lenis.raf(t * 1000));
-        gsap.ticker.lagSmoothing(0);
-        lenis.stop();
+  /* ---------- custom cursor ---------- */
+  var cur = $('#cursor');
+  if (window.matchMedia('(hover:hover) and (pointer:fine)').matches && !reduce) {
+    var cx = 0, cy = 0, tx = 0, ty = 0;
+    window.addEventListener('pointermove', function (e) { tx = e.clientX; ty = e.clientY; cur.classList.add('on'); });
+    document.addEventListener('pointerleave', function () { cur.classList.remove('on'); });
+    (function loop() { cx += (tx - cx) * .22; cy += (ty - cy) * .22; cur.style.transform = 'translate(' + (cx - 7) + 'px,' + (cy - 7) + 'px)'; requestAnimationFrame(loop); })();
+    document.addEventListener('pointerover', function (e) { cur.classList.toggle('big', !!e.target.closest('a,button,.bar,.card')); });
+  }
+
+  /* ---------- copy email ---------- */
+  function copyMail() {
+    var m = 'info@rohithpatel.com', b = $('#copymail');
+    (navigator.clipboard ? navigator.clipboard.writeText(m) : Promise.reject()).then(function () {
+      b.textContent = 'Copied \u2713'; setTimeout(function () { b.textContent = 'Copy email'; }, 1800);
+    }, function () { location.href = 'mailto:' + m; });
+  }
+  $('#copymail').addEventListener('click', copyMail);
+
+  /* ---------- command palette ---------- */
+  var pal = $('#pal'), q = $('#palq'), list = $('#pallist'), sel = 0, shown = [];
+  var go = function (id) { return function () { var el = document.getElementById(id); if (el) el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth' }); }; };
+  var open = function (u) { return function () { window.open(u, '_blank', 'noopener'); }; };
+  var cmds = [
+    ['Go to top', 'section', go('top')],
+    ['Go to BurntStack', 'section', go('ventures')],
+    ['Go to process', 'section', go('process')],
+    ['Go to ship log', 'section', go('log')],
+    ['Go to lab', 'section', go('lab')],
+    ['Go to contact', 'section', go('contact')],
+    ['Book a free call', 'cal.com', open('https://cal.com/burntstack/30min')],
+    ['Copy email', 'action', copyMail],
+    ['Open BurntStack site', 'link', open('https://www.burntstack.com')],
+    ['Open LinkedIn', 'link', open('https://linkedin.com/in/rohith-uppunuthula')],
+    ['Open YouTube', 'link', open('https://www.youtube.com/@RohithUppunuthula')],
+    ['Open GitHub', 'link', open('https://github.com/U-ROHITH')],
+    ['Open X', 'link', open('https://x.com/rohithuppunuth1')],
+    ['Download resume', 'pdf', function () { location.href = 'resume/RESUME_ROHITH_UPPUNUTHULA.pdf'; }]
+  ];
+  function render() {
+    var s = q.value.toLowerCase();
+    shown = cmds.filter(function (c) { return c[0].toLowerCase().indexOf(s) > -1; });
+    sel = Math.min(sel, Math.max(shown.length - 1, 0));
+    list.innerHTML = shown.map(function (c, i) { return '<li role="option"' + (i === sel ? ' class="sel"' : '') + ' data-i="' + i + '">' + c[0] + '<small>' + c[1] + '</small></li>'; }).join('') || '<li>No match</li>';
+  }
+  function openPal() { pal.hidden = false; q.value = ''; sel = 0; render(); q.focus(); }
+  function closePal() { pal.hidden = true; }
+  function run() { var c = shown[sel]; if (c) { closePal(); c[2](); } }
+  $('#openpal').addEventListener('click', openPal);
+  pal.addEventListener('click', function (e) { if (e.target === pal) closePal(); });
+  list.addEventListener('click', function (e) { var li = e.target.closest('li[data-i]'); if (li) { sel = +li.dataset.i; run(); } });
+  q.addEventListener('input', function () { sel = 0; render(); });
+  document.addEventListener('keydown', function (e) {
+    var typing = /input|textarea/i.test(document.activeElement.tagName);
+    if (pal.hidden) {
+      if ((e.key === 'k' || e.key === 'K') && (e.metaKey || e.ctrlKey || !typing)) { e.preventDefault(); openPal(); }
+      return;
     }
-
-    const mm = gsap.matchMedia();
-    let heroST = null;   // desktop turn-over trigger, used by the "Note" link
-
-    $$('a[href^="#"]').forEach(a => a.addEventListener('click', e => {
-        const id = a.getAttribute('href');
-        let dest = id === '#home' ? 0 : $(id);
-        if (dest === null) return;
-        e.preventDefault();
-        if (id === '#about' && heroST) dest = heroST.end;          // land on the turned card
-        if (lenis) lenis.scrollTo(dest, { duration: 1.4 });
-        else if (typeof dest === 'number') scrollTo({ top: dest, behavior: 'smooth' });
-        else dest.scrollIntoView({ behavior: 'smooth' });
-    }));
-
-    /* ---------- Nav + airmail progress ---------- */
-    const nav = $('.nav');
-    ScrollTrigger.create({
-        start: 0, end: 'max',
-        onUpdate: self => nav.classList.toggle('is-hidden', self.direction === 1 && self.scroll() > 400 && !document.body.classList.contains('menu-open'))
-    });
-    $$('.nav-links a[href^="#"]').forEach(link => {
-        const sec = $(link.getAttribute('href'));
-        if (!sec || link.getAttribute('href') === '#about') return;
-        ScrollTrigger.create({ trigger: sec, start: 'top 50%', end: 'bottom 50%', onToggle: s => link.classList.toggle('is-current', s.isActive) });
-    });
-    gsap.to('.progress-bar', { scaleX: 1, ease: 'none', scrollTrigger: { start: 0, end: 'max', scrub: .3 } });
-
-    /* ======================================================================
-       1. LOADER: three letters are sorted, then cancelled with a postmark
-       ====================================================================== */
-    const card3d = $('.card3d');
-    const cardIn = innerWidth > 900 ? card3d : $('.front');   // card3d is display:contents on small screens
-    const letters = $$('.bl');
-    gsap.set(cardIn, { y: 220, rotation: -8, autoAlpha: 0 });
-    gsap.set(letters, { yPercent: -140, autoAlpha: 0 });
-    gsap.set('.greet span', { yPercent: 60, autoAlpha: 0 });
-    gsap.set('.ribbon', { scaleX: 0 });
-    gsap.set('.hero-stamp', { scale: 2.6, rotation: -30, autoAlpha: 0 });
-    gsap.set('.hero-postmark', { scale: 1.6, autoAlpha: 0 });
-    gsap.set('.hero-foot > *', { y: 30, autoAlpha: 0 });
-    gsap.set(['.nav', '.turn-hint'], { autoAlpha: 0 });
-
-    const countEl = $('[data-count]');
-    const count = { v: 0 };
-    let ready = document.readyState === 'complete';
-    addEventListener('load', () => { ready = true; }, { once: true });
-
-    gsap.timeline()
-        .from('.loader-letter', { y: -260, rotation: () => gsap.utils.random(-30, 30), duration: .7, stagger: .14, ease: 'back.out(1.4)' })
-        .from('.loader-mark', { scale: 2.2, autoAlpha: 0, duration: .32, ease: 'power4.in' }, '+=.05')
-        .to('.loader-stack', { x: 4, duration: .05, yoyo: true, repeat: 3 })
-        .to(count, { v: 100, duration: 1.1, ease: 'power2.inOut', onUpdate: () => { countEl.textContent = Math.round(count.v); } }, '<')
-        .add(() => {
-            if (ready) outro();
-            else {
-                const t = setTimeout(outro, 2500);
-                addEventListener('load', () => { clearTimeout(t); outro(); }, { once: true });
-            }
-        });
-
-    let outroDone = false;
-    function outro() {
-        if (outroDone) return; outroDone = true;
-        gsap.timeline({ onComplete: () => { loader.remove(); lenis?.start(); ScrollTrigger.refresh(); } })
-            .to('.loader-letter, .loader-mark', { y: -120, autoAlpha: 0, duration: .4, stagger: .04, ease: 'power2.in' })
-            .to(loader, { yPercent: -100, duration: .8, ease: 'expo.inOut' }, '-=.15')
-            .add(heroIntro(), '-=.45');
-    }
-    setTimeout(() => { if (!outroDone) outro(); }, 7000);
-
-    /* ======================================================================
-       2. HERO: the card is posted onto the page, letters printed, stamped
-       ====================================================================== */
-    function heroIntro() {
-        return gsap.timeline()
-            .to(cardIn, { y: 0, rotation: 0, autoAlpha: 1, duration: 1.1, ease: 'expo.out' })
-            .to('.greet span', { yPercent: 0, autoAlpha: 1, duration: .6, stagger: .1, ease: 'back.out(2)' }, .3)
-            .to(letters, { yPercent: 0, autoAlpha: 1, duration: .55, stagger: .07, ease: 'bounce.out' }, .45)
-            .to('.ribbon', { scaleX: 1, duration: .6, ease: 'expo.out' }, 1.05)
-            .to('.hero-stamp', { scale: 1, rotation: 6, autoAlpha: 1, duration: .35, ease: 'power4.in' }, 1.2)
-            .to('.hero-postmark', { scale: 1, autoAlpha: .8, duration: .28, ease: 'power4.in' }, 1.5)
-            .fromTo(cardIn, { x: -5 }, { x: 0, duration: .45, ease: 'elastic.out(1.2, .25)' }, 1.55)
-            .fromTo('.hero-postmark .wave', { strokeDasharray: 140, strokeDashoffset: 140 }, { strokeDashoffset: 0, duration: .6, stagger: .05 }, 1.62)
-            .to('.hero-foot > *', { y: 0, autoAlpha: 1, duration: .7, stagger: .1, ease: 'power3.out' }, 1.3)
-            .to(['.nav', '.turn-hint'], { autoAlpha: 1, duration: .5 }, 1.6);
-    }
-
-    // Slow rotating print rays and the plane on its dotted route
-    gsap.to('.rays', { rotation: 360, duration: 160, repeat: -1, ease: 'none' });
-    if (hasPath && innerWidth > 600) {
-        gsap.set('.plane', { visibility: 'visible' });
-        gsap.to('.plane', {
-            duration: 14, repeat: -1, ease: 'none', delay: 2.4,
-            motionPath: { path: '#flightPath', align: '#flightPath', autoRotate: true, alignOrigin: [.5, .5] }
-        });
-        gsap.from('.flight path', { strokeDashoffset: 600, duration: 3, ease: 'power2.out', delay: 1.8 });
-    }
-
-    // Pointer: the card tilts like it's held, the pattern inside letters shifts
-    if (finePointer) {
-        const rx = gsap.quickTo('.card-stage', 'rotationX', { duration: .8, ease: 'power3' });
-        const ry = gsap.quickTo('.card-stage', 'rotationY', { duration: .8, ease: 'power3' });
-        $('.hero').addEventListener('pointermove', e => {
-            if (!outroDone) return;
-            const nx = e.clientX / innerWidth - .5, ny = e.clientY / innerHeight - .5;
-            rx(-ny * 6); ry(nx * 8);
-            letters.forEach((l, i) => l.style.setProperty('--bx', `${50 + nx * 70 + (i - 2.5) * 5}%`));
-        });
-        $('.hero').addEventListener('pointerleave', () => { rx(0); ry(0); });
-    }
-
-    /* ---------- Desktop: scroll turns the postcard over ---------- */
-    const sigPath = $('.signature path');
-    const sigLen = sigPath ? sigPath.getTotalLength() : 0;
-    if (sigPath) gsap.set(sigPath, { strokeDasharray: sigLen });
-    gsap.set('.card-stage', { transformPerspective: 1600 });
-    mm.add('(min-width: 901px)', () => {
-        const tl = gsap.timeline({
-            defaults: { ease: 'none' },
-            scrollTrigger: { trigger: '.hero-pin', start: 'top top', end: '+=130%', pin: true, scrub: .8, anticipatePin: 1 }
-        });
-        heroST = tl.scrollTrigger;
-        tl.to(['.hero-foot', '.turn-hint'], { y: 40, autoAlpha: 0, duration: .15 }, 0)
-          .to(card3d, { scale: .9, duration: .25, ease: 'power1.out' }, .05)
-          .to(card3d, { rotationY: 180, duration: .5, ease: 'power2.inOut' }, .1)
-          .to(card3d, { scale: 1, duration: .25, ease: 'power1.in' }, .35)
-          .to('.rays', { scale: 1.25, duration: .6 }, 0)
-          .fromTo('.signature path', { strokeDashoffset: () => sigLen }, { strokeDashoffset: 0, duration: .3 }, .62)
-          .from('.back-postmark', { scale: 1.8, autoAlpha: 0, duration: .06, ease: 'power4.in' }, .6)
-          .from('.back .stamp', { scale: 2, rotation: -20, autoAlpha: 0, duration: .06, ease: 'power4.in' }, .64)
-          .to({}, { duration: .12 });
-        return () => { heroST = null; };
-    });
-    mm.add('(max-width: 900px)', () => {
-        gsap.fromTo(sigPath, { strokeDashoffset: sigLen }, { strokeDashoffset: 0, ease: 'none', scrollTrigger: { trigger: '.signature', start: 'top 90%', end: 'top 60%', scrub: .6 } });
-        gsap.from('.back', { y: 80, rotation: 3, autoAlpha: 0, duration: 1, ease: 'expo.out', scrollTrigger: { trigger: '.back', start: 'top 85%' } });
-    });
-
-    /* ======================================================================
-       3. MARQUEE reacts to scroll speed and direction
-       ====================================================================== */
-    const loop = gsap.to('.marquee-track', { xPercent: -50, duration: 26, ease: 'none', repeat: -1 });
-    let idle;
-    ScrollTrigger.create({
-        start: 0, end: 'max',
-        onUpdate: self => {
-            const v = gsap.utils.clamp(-5, 5, self.getVelocity() / 350);
-            gsap.to(loop, { timeScale: v || 1, duration: .25, overwrite: true });
-            clearTimeout(idle);
-            idle = setTimeout(() => gsap.to(loop, { timeScale: self.direction === -1 ? -1 : 1, duration: .6 }), 140);
-        }
-    });
-
-    /* ======================================================================
-       4. PROCESS: six tickets are torn off the book, one per scroll step
-       ====================================================================== */
-    gsap.from('.tk', {
-        yPercent: -30, rotationX: -90, transformPerspective: 600, autoAlpha: 0, ease: 'power2.out', stagger: .5,
-        scrollTrigger: { trigger: '.tickets', start: 'top 80%', end: 'top 35%', scrub: .6 }
-    });
-
-    /* ======================================================================
-       5. TRACK RECORD: red route draws, plane flies it, passports are stamped
-       ====================================================================== */
-    gsap.timeline({ scrollTrigger: { trigger: '.route', start: 'top 60%', end: 'bottom 60%', scrub: .5 } })
-        .to('.route-fill', { scaleY: 1, ease: 'none' }, 0)
-        .to('.route-plane', { top: '100%', ease: 'none' }, 0);
-    $$('.stop').forEach(stop => {
-        const ticket = $('.ticket', stop), pass = $('.passport', stop);
-        const finalRot = gsap.getProperty(pass, 'rotation');
-        gsap.timeline({ scrollTrigger: { trigger: stop, start: 'top 72%' } })
-            .from(ticket, { y: 50, autoAlpha: 0, duration: .7, ease: 'power3.out' })
-            .fromTo(pass, { scale: 2.4, rotation: finalRot - 25, autoAlpha: 0 }, { scale: 1, rotation: finalRot, autoAlpha: 1, duration: .28, ease: 'power4.in' }, '-=.2')
-            .to(ticket, { y: 5, duration: .06, yoyo: true, repeat: 1, ease: 'power1.inOut' });
-    });
-
-    /* ======================================================================
-       6. PRODUCTS: a rack of postcards slides past (desktop, pinned)
-       ====================================================================== */
-    mm.add('(min-width: 901px)', () => {
-        const track = $('.work-track');
-        const distance = () => Math.max(0, track.scrollWidth - innerWidth);
-        const slide = gsap.to(track, {
-            x: () => -distance(), ease: 'none',                      // must be linear for containerAnimation
-            scrollTrigger: { trigger: '.work-pin', start: 'top top', end: () => '+=' + distance(), pin: true, scrub: 1, invalidateOnRefresh: true, anticipatePin: 1 }
-        });
-        $$('.pc', track).forEach(pc => {
-            gsap.fromTo(pc, { y: 70, rotation: 7 }, {
-                y: 0, rotation: 0, ease: 'power2.out',
-                scrollTrigger: { trigger: pc, containerAnimation: slide, start: 'left 105%', end: 'left 60%', scrub: true }
-            });
-        });
-    });
-    mm.add('(max-width: 900px)', () => {
-        $$('.pc').forEach((pc, i) => gsap.from(pc, {
-            y: 80, rotation: i % 2 ? 5 : -5, autoAlpha: 0, duration: .9, ease: 'expo.out',
-            scrollTrigger: { trigger: pc, start: 'top 88%' }
-        }));
-    });
-
-    /* ======================================================================
-       7. STACK: stamps are licked and stuck onto each sheet
-       ====================================================================== */
-    gsap.set('.skill', { autoAlpha: 0 });
-    ScrollTrigger.batch('.sheet', {
-        start: 'top 82%', once: true,
-        onEnter: sheets => sheets.forEach((sheet, i) => {
-            gsap.fromTo($$('.skill', sheet), { scale: 1.8, y: -30, autoAlpha: 0 }, {
-                scale: 1, y: 0, autoAlpha: 1, duration: .32, ease: 'power4.in', stagger: .09, delay: i * .15,
-                clearProps: 'transform'
-            });
-        })
-    });
-
-    /* ======================================================================
-       8. FOOTER: "wish you were here" waves like handwriting on a card
-       ====================================================================== */
-    fontsReady.then(() => {
-        if (hasSplit) {
-            $$('.wave-line').forEach((line, idx) => {
-                const s = SplitText.create(line, { type: 'chars' });
-                gsap.from(s.chars, {
-                    yPercent: 110, rotation: () => gsap.utils.random(-25, 25), autoAlpha: 0, duration: .9, stagger: .035, delay: idx * .2,
-                    ease: 'back.out(1.8)', scrollTrigger: { trigger: '.footer', start: 'top 70%' }
-                });
-                s.chars.forEach((c, i) => gsap.to(c, { y: -8, duration: 1.3, ease: 'sine.inOut', yoyo: true, repeat: -1, delay: 1.6 + i * .07 }));
-            });
-        }
-        ScrollTrigger.refresh();
-    });
-
-    /* ====================================================================== */
-    function staticNav() {
-        let lastY = 0;
-        const navEl = $('.nav'), bar = $('.progress-bar');
-        addEventListener('scroll', () => {
-            const y = scrollY, max = document.documentElement.scrollHeight - innerHeight;
-            navEl.classList.toggle('is-hidden', y > lastY && y > 400);
-            lastY = y;
-            if (bar) bar.style.transform = `scaleX(${max > 0 ? y / max : 0})`;
-        }, { passive: true });
-    }
-
-    function initForm() {
-        const form = $('#contactForm');
-        if (!form) return;
-        const status = $('.form-status', form);
-        const btn = $('button[type="submit"]', form);
-        const btnText = $('.btn-text', form);
-        const required = $$('[required]', form);
-        const validate = el => {
-            const v = el.value.trim();
-            const ok = !!v && (el.type !== 'email' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v));
-            el.classList.toggle('error', !ok);
-            return ok;
-        };
-        required.forEach(el => el.addEventListener('input', () => el.classList.contains('error') && validate(el)));
-
-        form.addEventListener('submit', async e => {
-            e.preventDefault();
-            if (!required.map(validate).every(Boolean)) {
-                status.className = 'form-status err';
-                status.textContent = 'Add your message, name and a valid email, then post it again.';
-                if (hasGSAP && !reduceMotion) gsap.fromTo(form, { x: -8 }, { x: 0, duration: .5, ease: 'elastic.out(1.2, .25)' });
-                return;
-            }
-            btn.disabled = true;
-            btnText.textContent = 'Posting…';
-            status.className = 'form-status';
-            status.textContent = '';
-            try {
-                const res = await fetch('https://api.web3forms.com/submit', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-                    body: JSON.stringify(Object.fromEntries(new FormData(form)))
-                });
-                const result = await res.json();
-                if (!res.ok || !result.success) throw new Error(result.message || 'The message was not accepted.');
-                await sentAnimation(form);
-                form.reset();
-                status.className = 'form-status ok';
-                status.textContent = "Posted. I'll reply to your email soon.";
-            } catch (err) {
-                status.className = 'form-status err';
-                status.textContent = err && err.message && err.message !== 'Failed to fetch'
-                    ? err.message
-                    : 'Could not reach the mail server. Email me at uppunuthula.rohith@gmail.com instead.';
-            } finally {
-                btn.disabled = false;
-                btnText.textContent = 'Post it';
-            }
-        });
-    }
-
-    function sentAnimation(form) {
-        if (!hasGSAP || reduceMotion) return Promise.resolve();
-        const mark = $('.sent-mark', form);
-        return new Promise(resolve => {
-            gsap.timeline({ onComplete: resolve })
-                .to(form, { rotation: -4, scale: .95, duration: .25, ease: 'power2.out' })
-                .to(form, { x: () => innerWidth, y: -200, rotation: 18, duration: .7, ease: 'power3.in' })
-                .set(form, { x: () => -innerWidth * .5, y: 80, rotation: -8 })
-                .to(form, { x: 0, y: 0, rotation: 0, scale: 1, duration: .9, ease: 'expo.out' })
-                .fromTo(mark, { autoAlpha: 0, scale: 2.2, rotation: -40 }, { autoAlpha: .9, scale: 1, rotation: -14, duration: .3, ease: 'power4.in' })
-                .to(mark, { autoAlpha: 0, duration: .5, delay: 1.6 });
-        });
-    }
+    if (e.key === 'Escape') closePal();
+    else if (e.key === 'ArrowDown') { e.preventDefault(); sel = (sel + 1) % (shown.length || 1); render(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = (sel - 1 + shown.length) % (shown.length || 1); render(); }
+    else if (e.key === 'Enter') { e.preventDefault(); run(); }
+  });
 })();
