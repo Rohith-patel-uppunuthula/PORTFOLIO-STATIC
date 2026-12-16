@@ -178,7 +178,7 @@
 
   /* ---------- copy email ---------- */
   function copyMail() {
-    var m = 'info@rohithpatel.com', b = $('#copymail');
+    var m = 'rohith@burntstack.com', b = $('#copymail');
     (navigator.clipboard ? navigator.clipboard.writeText(m) : Promise.reject()).then(function () {
       b.textContent = 'Copied \u2713'; setTimeout(function () { b.textContent = 'Copy email'; }, 1800);
     }, function () { location.href = 'mailto:' + m; });
@@ -200,9 +200,9 @@
     ['Copy email', 'action', copyMail],
     ['Open BurntStack site', 'link', open('https://www.burntstack.com')],
     ['Open LinkedIn', 'link', open('https://linkedin.com/in/rohith-uppunuthula')],
-    ['Open YouTube', 'link', open('https://www.youtube.com/@RohithUppunuthula')],
+    ['Open YouTube', 'link', open('https://www.youtube.com/@uppunuthulaRohith')],
     ['Open GitHub', 'link', open('https://github.com/U-ROHITH')],
-    ['Open X', 'link', open('https://x.com/rohithuppunuth1')],
+    ['Open X', 'link', open('https://x.com/RohithPatelOff')],
     ['Download resume', 'pdf', function () { location.href = 'resume/RESUME_ROHITH_UPPUNUTHULA.pdf'; }]
   ];
   function render() {
