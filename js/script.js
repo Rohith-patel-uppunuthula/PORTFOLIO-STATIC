@@ -1,384 +1,188 @@
-/* ==========================================================================
-   Postcards from a founder · motion
-   GSAP 3 (ScrollTrigger, SplitText, MotionPath) + Lenis.
-   Every animation follows the postcard metaphor: mail is sorted and
-   cancelled, the card is posted, turned over, stamped, flown and sent.
-   Without GSAP, or with reduced motion, the page is complete and static.
-   ========================================================================== */
-(() => {
-    'use strict';
+/* Rohith's notebook: everything is drawn by the scroll position. */
+(function () {
+  'use strict';
+  var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var $ = function (s, r) { return (r || document).querySelector(s); };
+  var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
+  var clamp = function (v) { return v < 0 ? 0 : v > 1 ? 1 : v; };
+  var NS = 'http://www.w3.org/2000/svg';
+  var vh = window.innerHeight;
 
-    const $ = (s, c = document) => c.querySelector(s);
-    const $$ = (s, c = document) => [...c.querySelectorAll(s)];
-    const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const finePointer = matchMedia('(hover: hover) and (pointer: fine)').matches;
-    const hasGSAP = typeof window.gsap !== 'undefined' && typeof window.ScrollTrigger !== 'undefined';
-
-    const yearEl = $('[data-year]');
-    if (yearEl) yearEl.textContent = new Date().getFullYear();
-
-    /* ---------- Mobile menu ---------- */
-    const toggle = $('.nav-toggle');
-    const menu = $('.menu');
-    const setMenu = (open) => {
-        document.body.classList.toggle('menu-open', open);
-        toggle.setAttribute('aria-expanded', String(open));
-        toggle.setAttribute('aria-label', open ? 'Close menu' : 'Open menu');
-        menu.setAttribute('aria-hidden', String(!open));
-        if (window.__lenis) open ? window.__lenis.stop() : window.__lenis.start();
-        if (open && hasGSAP && !reduceMotion) {
-            gsap.fromTo($$('.menu-links a, .menu-call', menu), { y: 40, autoAlpha: 0 },
-                { y: 0, autoAlpha: 1, duration: .6, stagger: .06, delay: .15, ease: 'power3.out' });
-        }
-    };
-    toggle?.addEventListener('click', () => setMenu(!document.body.classList.contains('menu-open')));
-    $$('.menu a').forEach(a => a.addEventListener('click', () => setMenu(false)));
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') setMenu(false); });
-
-    /* ---------- Postcards: tap to turn over (touch) ---------- */
-    $$('.pc-flip').forEach(btn => btn.addEventListener('click', e => {
-        e.stopPropagation();
-        btn.closest('.pc').classList.toggle('is-flipped');
-    }));
-    $$('.pc:not(.pc-wip)').forEach(card => card.addEventListener('click', e => {
-        if (finePointer || e.target.closest('a')) return;
-        card.classList.toggle('is-flipped');
-    }));
-
-    initForm();
-
-    const loader = $('.loader');
-    if (!hasGSAP || reduceMotion) {
-        loader?.remove();
-        staticNav();
-        return;
+  /* ---------- 13 stick figures for the failed agency ---------- */
+  var people = $('#people');
+  if (people) {
+    for (var i = 0; i < 13; i++) {
+      var x = 18 + i * 32, d = 'M' + x + ' 42 V70 M' + (x - 12) + ' 52 L' + x + ' 46 L' + (x + 12) + ' 52 M' + x + ' 70 L' + (x - 10) + ' 94 M' + x + ' 70 L' + (x + 10) + ' 94';
+      var head = document.createElementNS(NS, 'circle');
+      head.setAttribute('class', 'ink'); head.setAttribute('cx', x); head.setAttribute('cy', 32); head.setAttribute('r', 9);
+      var body = document.createElementNS(NS, 'path');
+      body.setAttribute('class', 'ink'); body.setAttribute('d', d);
+      people.appendChild(head); people.appendChild(body);
     }
+  }
 
-    gsap.registerPlugin(ScrollTrigger);
-    const hasSplit = typeof window.SplitText !== 'undefined';
-    const hasPath = typeof window.MotionPathPlugin !== 'undefined';
-    if (hasSplit) gsap.registerPlugin(SplitText);
-    if (hasPath) gsap.registerPlugin(MotionPathPlugin);
-    const fontsReady = document.fonts?.ready
-        ? Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 2500))])
-        : Promise.resolve();
+  /* ---------- prepare every doodle stroke ---------- */
+  var groups = $$('svg.doodle').map(function (svg) {
+    var strokes = $$('.ink, .hl-stroke', svg).map(function (el) {
+      var len = el.getTotalLength ? el.getTotalLength() : 0;
+      el.style.strokeDasharray = len + ' ' + len;
+      el.style.strokeDashoffset = reduce ? 0 : len;
+      return { el: el, len: len };
+    });
+    var planes = $$('.plane', svg).map(function (g) { return { g: g, route: svg.querySelector('#' + g.dataset.route) }; });
+    var stage = svg.closest('.stage, .cover-text, figure') || svg.parentNode;
+    return { svg: svg, strokes: strokes, planes: planes, notes: $$('.note', stage).filter(function (n) { return !n.contains(svg); }), flame: svg.classList.contains('flame') };
+  });
 
-    /* ---------- Smooth scroll ---------- */
-    let lenis = null;
-    if (typeof window.Lenis !== 'undefined') {
-        lenis = new Lenis({ duration: 1.1, smoothWheel: true });
-        window.__lenis = lenis;
-        lenis.on('scroll', ScrollTrigger.update);
-        gsap.ticker.add(t => lenis.raf(t * 1000));
-        gsap.ticker.lagSmoothing(0);
-        lenis.stop();
+  function drawGroup(g, p) {
+    var n = g.strokes.length;
+    for (var i = 0; i < n; i++) {
+      var s = g.strokes[i], local = clamp((p - i / n) * n * 1.6);
+      s.el.style.strokeDashoffset = s.len * (1 - local);
     }
-
-    const mm = gsap.matchMedia();
-    let heroST = null;   // desktop turn-over trigger, used by the "Note" link
-
-    $$('a[href^="#"]').forEach(a => a.addEventListener('click', e => {
-        const id = a.getAttribute('href');
-        let dest = id === '#home' ? 0 : $(id);
-        if (dest === null) return;
-        e.preventDefault();
-        if (id === '#about' && heroST) dest = heroST.end;          // land on the turned card
-        if (lenis) lenis.scrollTo(dest, { duration: 1.4 });
-        else if (typeof dest === 'number') scrollTo({ top: dest, behavior: 'smooth' });
-        else dest.scrollIntoView({ behavior: 'smooth' });
-    }));
-
-    /* ---------- Nav + airmail progress ---------- */
-    const nav = $('.nav');
-    ScrollTrigger.create({
-        start: 0, end: 'max',
-        onUpdate: self => nav.classList.toggle('is-hidden', self.direction === 1 && self.scroll() > 400 && !document.body.classList.contains('menu-open'))
+    g.planes.forEach(function (pl, k) {
+      var t = clamp(p * 1.25 - k * 0.15), L = pl.route.getTotalLength();
+      var a = pl.route.getPointAtLength(L * t), b = pl.route.getPointAtLength(Math.min(L, L * t + 2));
+      var ang = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+      pl.g.setAttribute('transform', 'translate(' + a.x + ' ' + a.y + ') rotate(' + ang + ')');
+      pl.g.style.opacity = t > 0 && t < 1 ? 1 : t >= 1 ? 1 : 0;
     });
-    $$('.nav-links a[href^="#"]').forEach(link => {
-        const sec = $(link.getAttribute('href'));
-        if (!sec || link.getAttribute('href') === '#about') return;
-        ScrollTrigger.create({ trigger: sec, start: 'top 50%', end: 'bottom 50%', onToggle: s => link.classList.toggle('is-current', s.isActive) });
-    });
-    gsap.to('.progress-bar', { scaleX: 1, ease: 'none', scrollTrigger: { start: 0, end: 'max', scrub: .3 } });
+    g.notes.forEach(function (nt) { nt.style.opacity = clamp(p * 2.2 - 1.1); });
+    if (g.flame) g.svg.classList.toggle('lit', p > 0.88);
+  }
 
-    /* ======================================================================
-       1. LOADER: three letters are sorted, then cancelled with a postmark
-       ====================================================================== */
-    const card3d = $('.card3d');
-    const cardIn = innerWidth > 900 ? card3d : $('.front');   // card3d is display:contents on small screens
-    const letters = $$('.bl');
-    gsap.set(cardIn, { y: 220, rotation: -8, autoAlpha: 0 });
-    gsap.set(letters, { yPercent: -140, autoAlpha: 0 });
-    gsap.set('.greet span', { yPercent: 60, autoAlpha: 0 });
-    gsap.set('.ribbon', { scaleX: 0 });
-    gsap.set('.hero-stamp', { scale: 2.6, rotation: -30, autoAlpha: 0 });
-    gsap.set('.hero-postmark', { scale: 1.6, autoAlpha: 0 });
-    gsap.set('.hero-foot > *', { y: 30, autoAlpha: 0 });
-    gsap.set(['.nav', '.turn-hint'], { autoAlpha: 0 });
-
-    const countEl = $('[data-count]');
-    const count = { v: 0 };
-    let ready = document.readyState === 'complete';
-    addEventListener('load', () => { ready = true; }, { once: true });
-
-    gsap.timeline()
-        .from('.loader-letter', { y: -260, rotation: () => gsap.utils.random(-30, 30), duration: .7, stagger: .14, ease: 'back.out(1.4)' })
-        .from('.loader-mark', { scale: 2.2, autoAlpha: 0, duration: .32, ease: 'power4.in' }, '+=.05')
-        .to('.loader-stack', { x: 4, duration: .05, yoyo: true, repeat: 3 })
-        .to(count, { v: 100, duration: 1.1, ease: 'power2.inOut', onUpdate: () => { countEl.textContent = Math.round(count.v); } }, '<')
-        .add(() => {
-            if (ready) outro();
-            else {
-                const t = setTimeout(outro, 2500);
-                addEventListener('load', () => { clearTimeout(t); outro(); }, { once: true });
-            }
-        });
-
-    let outroDone = false;
-    function outro() {
-        if (outroDone) return; outroDone = true;
-        gsap.timeline({ onComplete: () => { loader.remove(); lenis?.start(); ScrollTrigger.refresh(); } })
-            .to('.loader-letter, .loader-mark', { y: -120, autoAlpha: 0, duration: .4, stagger: .04, ease: 'power2.in' })
-            .to(loader, { yPercent: -100, duration: .8, ease: 'expo.inOut' }, '-=.15')
-            .add(heroIntro(), '-=.45');
+  /* ---------- cover: the pen sketch scribbles itself in ---------- */
+  var scrib = $('#scribble');
+  if (scrib) {
+    var d = 'M-40 -20', y = -20, left = true;
+    while (y < 680) { y += 30; d += ' L' + (left ? 660 : -40) + ' ' + (y + (Math.random() * 10 - 5)); left = !left; }
+    scrib.setAttribute('d', d);
+    var sl = scrib.getTotalLength();
+    scrib.style.strokeDasharray = sl + ' ' + sl;
+    if (reduce) scrib.style.strokeDashoffset = 0;
+    else {
+      scrib.style.strokeDashoffset = sl;
+      var t0 = null;
+      requestAnimationFrame(function step(t) {
+        if (!t0) t0 = t;
+        var k = clamp((t - t0 - 300) / 2600), e = 1 - Math.pow(1 - k, 2);
+        scrib.style.strokeDashoffset = sl * (1 - e);
+        if (k < 1) requestAnimationFrame(step);
+      });
     }
-    setTimeout(() => { if (!outroDone) outro(); }, 7000);
+  }
 
-    /* ======================================================================
-       2. HERO: the card is posted onto the page, letters printed, stamped
-       ====================================================================== */
-    function heroIntro() {
-        return gsap.timeline()
-            .to(cardIn, { y: 0, rotation: 0, autoAlpha: 1, duration: 1.1, ease: 'expo.out' })
-            .to('.greet span', { yPercent: 0, autoAlpha: 1, duration: .6, stagger: .1, ease: 'back.out(2)' }, .3)
-            .to(letters, { yPercent: 0, autoAlpha: 1, duration: .55, stagger: .07, ease: 'bounce.out' }, .45)
-            .to('.ribbon', { scaleX: 1, duration: .6, ease: 'expo.out' }, 1.05)
-            .to('.hero-stamp', { scale: 1, rotation: 6, autoAlpha: 1, duration: .35, ease: 'power4.in' }, 1.2)
-            .to('.hero-postmark', { scale: 1, autoAlpha: .8, duration: .28, ease: 'power4.in' }, 1.5)
-            .fromTo(cardIn, { x: -5 }, { x: 0, duration: .45, ease: 'elastic.out(1.2, .25)' }, 1.55)
-            .fromTo('.hero-postmark .wave', { strokeDasharray: 140, strokeDashoffset: 140 }, { strokeDashoffset: 0, duration: .6, stagger: .05 }, 1.62)
-            .to('.hero-foot > *', { y: 0, autoAlpha: 1, duration: .7, stagger: .1, ease: 'power3.out' }, 1.3)
-            .to(['.nav', '.turn-hint'], { autoAlpha: 1, duration: .5 }, 1.6);
+  /* ---------- the long pen line between pages ---------- */
+  var main = $('#main'), thread = $('#thread'), tpath = $('#thread-path'), pen = $('#pen');
+  var samples = [], total = 0, mainTop = 0;
+
+  function wiggle(x, y0, y1) {
+    var s = '', y = y0, k = 0;
+    while (y < y1 - 1) {
+      var ny = Math.min(y1, y + 140), off = (k++ % 2 ? 7 : -7);
+      s += ' Q' + (x + off) + ' ' + ((y + ny) / 2) + ' ' + x + ' ' + ny; y = ny;
     }
-
-    // Slow rotating print rays and the plane on its dotted route
-    gsap.to('.rays', { rotation: 360, duration: 160, repeat: -1, ease: 'none' });
-    if (hasPath && innerWidth > 600) {
-        gsap.set('.plane', { visibility: 'visible' });
-        gsap.to('.plane', {
-            duration: 14, repeat: -1, ease: 'none', delay: 2.4,
-            motionPath: { path: '#flightPath', align: '#flightPath', autoRotate: true, alignOrigin: [.5, .5] }
-        });
-        gsap.from('.flight path', { strokeDashoffset: 600, duration: 3, ease: 'power2.out', delay: 1.8 });
+    return s;
+  }
+  function buildThread() {
+    vh = window.innerHeight;
+    var W = main.clientWidth, H = main.scrollHeight, mob = W < 860;
+    mainTop = main.getBoundingClientRect().top + window.scrollY;
+    thread.setAttribute('width', W); thread.setAttribute('height', H);
+    thread.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    thread.style.height = H + 'px';
+    var pages = $$('.page', main).map(function (pg) { var r = pg.getBoundingClientRect(); return { top: r.top + window.scrollY - mainTop, bot: r.bottom + window.scrollY - mainTop }; });
+    var hint = $('.scroll-hint').getBoundingClientRect();
+    var sx = hint.left + hint.width / 2, sy = hint.bottom + window.scrollY - mainTop + 6;
+    var L = mob ? 22 : 54, R = mob ? W - 14 : Math.min(W - 40, (W + 1180) / 2 + 10);
+    var d = 'M' + sx + ' ' + sy, px = sx, py = sy;
+    for (var i = 1; i < pages.length; i++) {
+      var side = i % 2 ? L : R, top = pages[i].top + vh * 0.12, bot = pages[i].bot - vh * 0.1;
+      var mx = (px + side) / 2, my = (py + top) / 2, dir = side > px ? 1 : -1, g = top - py;
+      if (mob) { d += ' C' + px + ' ' + (py + g * 0.6) + ' ' + side + ' ' + (top - g * 0.6) + ' ' + side + ' ' + top; }
+      else {
+        d += ' C' + px + ' ' + (py + g * 0.5) + ' ' + (mx - dir * 120) + ' ' + my + ' ' + mx + ' ' + my;
+        var sz = [1, 0.7, 1.25, 0.85, 1.1, 0.75, 1.2][i % 7], up = i % 3 === 1 ? -1 : 1, h = 80 * sz * up;
+        d += ' C' + (mx + dir * 70 * sz) + ' ' + my + ' ' + (mx + dir * 70 * sz) + ' ' + (my - h) + ' ' + (mx + dir * 20 * sz) + ' ' + (my - h);
+        d += ' C' + (mx - dir * 30 * sz) + ' ' + (my - h) + ' ' + (mx - dir * 30 * sz) + ' ' + my + ' ' + (mx + dir * 30 * sz) + ' ' + my;
+        d += ' C' + (mx + dir * 140) + ' ' + my + ' ' + side + ' ' + (top - g * 0.5) + ' ' + side + ' ' + top;
+      }
+      d += wiggle(side, top, bot);
+      px = side; py = bot;
     }
+    tpath.setAttribute('d', d);
+    total = tpath.getTotalLength();
+    tpath.style.strokeDasharray = total + ' ' + total;
+    samples = [];
+    var N = Math.ceil(total / 12);
+    for (var k = 0; k <= N; k++) { var l = total * k / N; samples.push({ l: l, y: tpath.getPointAtLength(l).y }); }
+    update();
+  }
+  function threadAt(scrollY) {
+    if (!samples.length) return 0;
+    var target = scrollY + vh * 0.62 - mainTop;
+    if (reduce) return total;
+    var best = 0;
+    for (var i = 0; i < samples.length; i++) { if (samples[i].y <= target) best = samples[i].l; else if (samples[i].y > target + 200) break; }
+    return best;
+  }
 
-    // Pointer: the card tilts like it's held, the pattern inside letters shifts
-    if (finePointer) {
-        const rx = gsap.quickTo('.card-stage', 'rotationX', { duration: .8, ease: 'power3' });
-        const ry = gsap.quickTo('.card-stage', 'rotationY', { duration: .8, ease: 'power3' });
-        $('.hero').addEventListener('pointermove', e => {
-            if (!outroDone) return;
-            const nx = e.clientX / innerWidth - .5, ny = e.clientY / innerHeight - .5;
-            rx(-ny * 6); ry(nx * 8);
-            letters.forEach((l, i) => l.style.setProperty('--bx', `${50 + nx * 70 + (i - 2.5) * 5}%`));
-        });
-        $('.hero').addEventListener('pointerleave', () => { rx(0); ry(0); });
+  /* ---------- per-frame update ---------- */
+  var pg = $('#pg'), heads = $$('.write'), marks = $$('mark.hl'), pageEls = $$('.page');
+  var ticking = false;
+  function update() {
+    ticking = false;
+    var sy = window.scrollY;
+    groups.forEach(function (g) {
+      if (g.svg.closest('.cover-text') || g.svg.closest('.n-sketch')) { drawGroup(g, reduce ? 1 : clamp((performance.now() - start) / 2400)); return; }
+      var r = g.svg.getBoundingClientRect();
+      if (r.bottom < -200 || r.top > vh + 200) { if (r.top > vh + 200) drawGroup(g, 0); else drawGroup(g, 1); return; }
+      drawGroup(g, reduce ? 1 : clamp((vh * 0.88 - r.top) / (vh * 0.5 + r.height * 0.35)));
+    });
+    heads.forEach(function (h) {
+      if (h.classList.contains('title')) return;
+      var r = h.getBoundingClientRect();
+      h.style.setProperty('--w', reduce ? 1 : clamp((vh * 0.92 - r.top) / (vh * 0.3)));
+    });
+    marks.forEach(function (m) {
+      var r = m.getBoundingClientRect();
+      m.style.setProperty('--p', reduce ? 1 : clamp((vh * 0.8 - r.top) / (vh * 0.2)));
+    });
+    if (total) {
+      var L = threadAt(sy);
+      tpath.style.strokeDashoffset = total - L;
+      if (L > 2 && L < total - 2 && !reduce) {
+        var a = tpath.getPointAtLength(L), b = tpath.getPointAtLength(Math.max(0, L - 6));
+        var ang = Math.atan2(a.y - b.y, a.x - b.x) * 180 / Math.PI;
+        pen.setAttribute('transform', 'translate(' + a.x + ' ' + a.y + ') rotate(' + (-24 + (ang - 90) * 0.22) + ')');
+        pen.style.opacity = 1;
+      } else pen.style.opacity = 0;
     }
-
-    /* ---------- Desktop: scroll turns the postcard over ---------- */
-    const sigPath = $('.signature path');
-    const sigLen = sigPath ? sigPath.getTotalLength() : 0;
-    if (sigPath) gsap.set(sigPath, { strokeDasharray: sigLen });
-    gsap.set('.card-stage', { transformPerspective: 1600 });
-    mm.add('(min-width: 901px)', () => {
-        const tl = gsap.timeline({
-            defaults: { ease: 'none' },
-            scrollTrigger: { trigger: '.hero-pin', start: 'top top', end: '+=130%', pin: true, scrub: .8, anticipatePin: 1 }
-        });
-        heroST = tl.scrollTrigger;
-        tl.to(['.hero-foot', '.turn-hint'], { y: 40, autoAlpha: 0, duration: .15 }, 0)
-          .to(card3d, { scale: .9, duration: .25, ease: 'power1.out' }, .05)
-          .to(card3d, { rotationY: 180, duration: .5, ease: 'power2.inOut' }, .1)
-          .to(card3d, { scale: 1, duration: .25, ease: 'power1.in' }, .35)
-          .to('.rays', { scale: 1.25, duration: .6 }, 0)
-          .fromTo('.signature path', { strokeDashoffset: () => sigLen }, { strokeDashoffset: 0, duration: .3 }, .62)
-          .from('.back-postmark', { scale: 1.8, autoAlpha: 0, duration: .06, ease: 'power4.in' }, .6)
-          .from('.back .stamp', { scale: 2, rotation: -20, autoAlpha: 0, duration: .06, ease: 'power4.in' }, .64)
-          .to({}, { duration: .12 });
-        return () => { heroST = null; };
-    });
-    mm.add('(max-width: 900px)', () => {
-        gsap.fromTo(sigPath, { strokeDashoffset: sigLen }, { strokeDashoffset: 0, ease: 'none', scrollTrigger: { trigger: '.signature', start: 'top 90%', end: 'top 60%', scrub: .6 } });
-        gsap.from('.back', { y: 80, rotation: 3, autoAlpha: 0, duration: 1, ease: 'expo.out', scrollTrigger: { trigger: '.back', start: 'top 85%' } });
-    });
-
-    /* ======================================================================
-       3. MARQUEE reacts to scroll speed and direction
-       ====================================================================== */
-    const loop = gsap.to('.marquee-track', { xPercent: -50, duration: 26, ease: 'none', repeat: -1 });
-    let idle;
-    ScrollTrigger.create({
-        start: 0, end: 'max',
-        onUpdate: self => {
-            const v = gsap.utils.clamp(-5, 5, self.getVelocity() / 350);
-            gsap.to(loop, { timeScale: v || 1, duration: .25, overwrite: true });
-            clearTimeout(idle);
-            idle = setTimeout(() => gsap.to(loop, { timeScale: self.direction === -1 ? -1 : 1, duration: .6 }), 140);
-        }
-    });
-
-    /* ======================================================================
-       4. PROCESS: six tickets are torn off the book, one per scroll step
-       ====================================================================== */
-    gsap.from('.tk', {
-        yPercent: -30, rotationX: -90, transformPerspective: 600, autoAlpha: 0, ease: 'power2.out', stagger: .5,
-        scrollTrigger: { trigger: '.tickets', start: 'top 80%', end: 'top 35%', scrub: .6 }
-    });
-
-    /* ======================================================================
-       5. TRACK RECORD: red route draws, plane flies it, passports are stamped
-       ====================================================================== */
-    gsap.timeline({ scrollTrigger: { trigger: '.route', start: 'top 60%', end: 'bottom 60%', scrub: .5 } })
-        .to('.route-fill', { scaleY: 1, ease: 'none' }, 0)
-        .to('.route-plane', { top: '100%', ease: 'none' }, 0);
-    $$('.stop').forEach(stop => {
-        const ticket = $('.ticket', stop), pass = $('.passport', stop);
-        const finalRot = gsap.getProperty(pass, 'rotation');
-        gsap.timeline({ scrollTrigger: { trigger: stop, start: 'top 72%' } })
-            .from(ticket, { y: 50, autoAlpha: 0, duration: .7, ease: 'power3.out' })
-            .fromTo(pass, { scale: 2.4, rotation: finalRot - 25, autoAlpha: 0 }, { scale: 1, rotation: finalRot, autoAlpha: 1, duration: .28, ease: 'power4.in' }, '-=.2')
-            .to(ticket, { y: 5, duration: .06, yoyo: true, repeat: 1, ease: 'power1.inOut' });
-    });
-
-    /* ======================================================================
-       6. PRODUCTS: a rack of postcards slides past (desktop, pinned)
-       ====================================================================== */
-    mm.add('(min-width: 901px)', () => {
-        const track = $('.work-track');
-        const distance = () => Math.max(0, track.scrollWidth - innerWidth);
-        const slide = gsap.to(track, {
-            x: () => -distance(), ease: 'none',                      // must be linear for containerAnimation
-            scrollTrigger: { trigger: '.work-pin', start: 'top top', end: () => '+=' + distance(), pin: true, scrub: 1, invalidateOnRefresh: true, anticipatePin: 1 }
-        });
-        $$('.pc', track).forEach(pc => {
-            gsap.fromTo(pc, { y: 70, rotation: 7 }, {
-                y: 0, rotation: 0, ease: 'power2.out',
-                scrollTrigger: { trigger: pc, containerAnimation: slide, start: 'left 105%', end: 'left 60%', scrub: true }
-            });
-        });
-    });
-    mm.add('(max-width: 900px)', () => {
-        $$('.pc').forEach((pc, i) => gsap.from(pc, {
-            y: 80, rotation: i % 2 ? 5 : -5, autoAlpha: 0, duration: .9, ease: 'expo.out',
-            scrollTrigger: { trigger: pc, start: 'top 88%' }
-        }));
-    });
-
-    /* ======================================================================
-       7. STACK: stamps are licked and stuck onto each sheet
-       ====================================================================== */
-    gsap.set('.skill', { autoAlpha: 0 });
-    ScrollTrigger.batch('.sheet', {
-        start: 'top 82%', once: true,
-        onEnter: sheets => sheets.forEach((sheet, i) => {
-            gsap.fromTo($$('.skill', sheet), { scale: 1.8, y: -30, autoAlpha: 0 }, {
-                scale: 1, y: 0, autoAlpha: 1, duration: .32, ease: 'power4.in', stagger: .09, delay: i * .15,
-                clearProps: 'transform'
-            });
-        })
-    });
-
-    /* ======================================================================
-       8. FOOTER: "wish you were here" waves like handwriting on a card
-       ====================================================================== */
-    fontsReady.then(() => {
-        if (hasSplit) {
-            $$('.wave-line').forEach((line, idx) => {
-                const s = SplitText.create(line, { type: 'chars' });
-                gsap.from(s.chars, {
-                    yPercent: 110, rotation: () => gsap.utils.random(-25, 25), autoAlpha: 0, duration: .9, stagger: .035, delay: idx * .2,
-                    ease: 'back.out(1.8)', scrollTrigger: { trigger: '.footer', start: 'top 70%' }
-                });
-                s.chars.forEach((c, i) => gsap.to(c, { y: -8, duration: 1.3, ease: 'sine.inOut', yoyo: true, repeat: -1, delay: 1.6 + i * .07 }));
-            });
-        }
-        ScrollTrigger.refresh();
-    });
-
-    /* ====================================================================== */
-    function staticNav() {
-        let lastY = 0;
-        const navEl = $('.nav'), bar = $('.progress-bar');
-        addEventListener('scroll', () => {
-            const y = scrollY, max = document.documentElement.scrollHeight - innerHeight;
-            navEl.classList.toggle('is-hidden', y > lastY && y > 400);
-            lastY = y;
-            if (bar) bar.style.transform = `scaleX(${max > 0 ? y / max : 0})`;
-        }, { passive: true });
+    for (var i = pageEls.length - 1; i >= 0; i--) {
+      if (pageEls[i].getBoundingClientRect().top < vh * 0.5) { pg.textContent = pageEls[i].dataset.page; break; }
     }
+  }
+  function onScroll() { if (!ticking) { ticking = true; requestAnimationFrame(update); } }
 
-    function initForm() {
-        const form = $('#contactForm');
-        if (!form) return;
-        const status = $('.form-status', form);
-        const btn = $('button[type="submit"]', form);
-        const btnText = $('.btn-text', form);
-        const required = $$('[required]', form);
-        const validate = el => {
-            const v = el.value.trim();
-            const ok = !!v && (el.type !== 'email' || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v));
-            el.classList.toggle('error', !ok);
-            return ok;
-        };
-        required.forEach(el => el.addEventListener('input', () => el.classList.contains('error') && validate(el)));
+  var start = performance.now();
+  (function intro() { update(); if (performance.now() - start < 2600) requestAnimationFrame(intro); })();
+  window.addEventListener('scroll', onScroll, { passive: true });
 
-        form.addEventListener('submit', async e => {
-            e.preventDefault();
-            if (!required.map(validate).every(Boolean)) {
-                status.className = 'form-status err';
-                status.textContent = 'Add your message, name and a valid email, then post it again.';
-                if (hasGSAP && !reduceMotion) gsap.fromTo(form, { x: -8 }, { x: 0, duration: .5, ease: 'elastic.out(1.2, .25)' });
-                return;
-            }
-            btn.disabled = true;
-            btnText.textContent = 'Posting…';
-            status.className = 'form-status';
-            status.textContent = '';
-            try {
-                const res = await fetch('https://api.web3forms.com/submit', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-                    body: JSON.stringify(Object.fromEntries(new FormData(form)))
-                });
-                const result = await res.json();
-                if (!res.ok || !result.success) throw new Error(result.message || 'The message was not accepted.');
-                await sentAnimation(form);
-                form.reset();
-                status.className = 'form-status ok';
-                status.textContent = "Posted. I'll reply to your email soon.";
-            } catch (err) {
-                status.className = 'form-status err';
-                status.textContent = err && err.message && err.message !== 'Failed to fetch'
-                    ? err.message
-                    : 'Could not reach the mail server. Email me at uppunuthula.rohith@gmail.com instead.';
-            } finally {
-                btn.disabled = false;
-                btnText.textContent = 'Post it';
-            }
-        });
-    }
+  var rz;
+  function rebuild() { clearTimeout(rz); rz = setTimeout(buildThread, 120); }
+  window.addEventListener('resize', rebuild);
+  window.addEventListener('load', rebuild);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(rebuild);
+  if (window.ResizeObserver) new ResizeObserver(rebuild).observe(main);
+  buildThread();
 
-    function sentAnimation(form) {
-        if (!hasGSAP || reduceMotion) return Promise.resolve();
-        const mark = $('.sent-mark', form);
-        return new Promise(resolve => {
-            gsap.timeline({ onComplete: resolve })
-                .to(form, { rotation: -4, scale: .95, duration: .25, ease: 'power2.out' })
-                .to(form, { x: () => innerWidth, y: -200, rotation: 18, duration: .7, ease: 'power3.in' })
-                .set(form, { x: () => -innerWidth * .5, y: 80, rotation: -8 })
-                .to(form, { x: 0, y: 0, rotation: 0, scale: 1, duration: .9, ease: 'expo.out' })
-                .fromTo(mark, { autoAlpha: 0, scale: 2.2, rotation: -40 }, { autoAlpha: .9, scale: 1, rotation: -14, duration: .3, ease: 'power4.in' })
-                .to(mark, { autoAlpha: 0, duration: .5, delay: 1.6 });
-        });
-    }
+  /* ---------- boiling lines: change the noise seed like stop-motion ---------- */
+  var noise = $('#boil-noise');
+  if (noise && !reduce) {
+    var seed = 1;
+    setInterval(function () {
+      if (document.hidden) return;
+      seed = seed % 5 + 1; noise.setAttribute('seed', seed);
+    }, 140);
+  }
 })();
